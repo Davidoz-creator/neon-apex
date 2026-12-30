@@ -1,5 +1,7 @@
 // Pure game rules for Neon Apex. No DOM or Three.js imports here, so the rules are fast to unit test.
 
+import { nitroTierFor } from "./progression";
+
 export const ROAD_HALF_WIDTH = 8.4;
 export const LANES = [-6, -2, 2, 6] as const;
 export const CAR_HALF_WIDTH = 1.05;
@@ -15,6 +17,9 @@ export interface GameState {
   lateral: number;
   steering: number;
   nitro: number;
+  nitroMax: number;
+  nitroDrain: number;
+  nitroRegen: number;
   boosting: boolean;
   shields: number;
   score: number;
@@ -24,6 +29,8 @@ export interface GameState {
   difficulty: number;
   spawnTimer: number;
   nearMisses: number;
+  carsPassed: number;
+  maxCombo: number;
   topSpeedKmh: number;
   nextCarId: number;
 }
@@ -57,7 +64,8 @@ export interface StepEvents {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-export function createGame(): GameState {
+export function createGame(nitroLevel = 0): GameState {
+  const nitro = nitroTierFor(nitroLevel);
   return {
     status: "running",
     elapsed: 0,
@@ -65,7 +73,10 @@ export function createGame(): GameState {
     speed: 16,
     lateral: 2,
     steering: 0,
-    nitro: 55,
+    nitro: Math.round(nitro.capacity * 0.55 * 100) / 100,
+    nitroMax: nitro.capacity,
+    nitroDrain: nitro.drain,
+    nitroRegen: nitro.regen,
     boosting: false,
     shields: MAX_SHIELDS,
     score: 0,
@@ -75,6 +86,8 @@ export function createGame(): GameState {
     difficulty: 0,
     spawnTimer: 0.6,
     nearMisses: 0,
+    carsPassed: 0,
+    maxCombo: 1,
     topSpeedKmh: 58,
     nextCarId: 1,
   };
@@ -165,10 +178,10 @@ export function stepGame(
   // Nitrous: only usable while there is charge; otherwise it trickles back.
   state.boosting = input.boost && state.nitro > 0 && !input.brake;
   if (state.boosting) {
-    state.nitro = Math.max(0, state.nitro - 27 * dt);
+    state.nitro = Math.max(0, state.nitro - state.nitroDrain * dt);
   } else if (!input.boost) {
     // Recharge only once the boost input is released, otherwise an empty tank would stutter on/off.
-    state.nitro = Math.min(100, state.nitro + 5.5 * dt);
+    state.nitro = Math.min(state.nitroMax, state.nitro + state.nitroRegen * dt);
   }
 
   const topSpeed = maxSpeedFor(state.difficulty, state.boosting);
@@ -205,13 +218,15 @@ export function stepGame(
   for (const car of traffic) {
     if (!car.passed && !car.collided && car.z < -CAR_HALF_LENGTH) {
       car.passed = true;
+      state.carsPassed += 1;
       if (Math.abs(car.x - state.lateral) < 3.15) {
         events.nearMiss = true;
         state.nearMisses += 1;
         state.combo = Math.min(MAX_COMBO, state.combo + 1);
+        state.maxCombo = Math.max(state.maxCombo, state.combo);
         state.comboTimer = 2.6;
         state.score += 90 * state.combo;
-        state.nitro = Math.min(100, state.nitro + 7);
+        state.nitro = Math.min(state.nitroMax, state.nitro + 7);
       }
     }
   }

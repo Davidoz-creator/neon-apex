@@ -72,6 +72,8 @@ interface CarRig {
   tail: THREE.Mesh;
   flames: THREE.Group;
   brakeMat: THREE.MeshBasicMaterial;
+  paint: THREE.MeshStandardMaterial;
+  glowMat?: THREE.MeshBasicMaterial;
 }
 
 function buildCar(bodyColor: number, options: { player?: boolean; rival?: boolean; glowTexture?: THREE.CanvasTexture } = {}): CarRig {
@@ -147,10 +149,11 @@ function buildCar(bodyColor: number, options: { player?: boolean; rival?: boolea
   }
 
   // Soft underglow plane (only meaningful for the player and rivals).
+  let glowMat: THREE.MeshBasicMaterial | undefined;
   if (options.player || options.rival) {
     const glowTex = options.glowTexture ?? makeGlowTexture("rgba(120,255,240,0.95)", "rgba(40,190,220,0.45)");
     const glowColor = options.player ? 0x3ee8ff : 0xff4fd8;
-    const glowMat = new THREE.MeshBasicMaterial({
+    glowMat = new THREE.MeshBasicMaterial({
       map: glowTex,
       color: glowColor,
       transparent: true,
@@ -182,7 +185,7 @@ function buildCar(bodyColor: number, options: { player?: boolean; rival?: boolea
   shadow.position.y = 0.025;
   group.add(shadow);
 
-  return { group, body: chassis, tail, flames, brakeMat };
+  return { group, body: chassis, tail, flames, brakeMat, paint, glowMat };
 }
 
 export class GameScene {
@@ -474,6 +477,13 @@ export class GameScene {
   triggerHit(): void {
     this.shake = 0.75;
     this.flash = 0.7;
+  }
+
+  /** Repaints the hero car (and its underglow) when the player equips a paint in the garage. */
+  setPlayerPaint(color: number, glowColor: number): void {
+    this.player.paint.color.setHex(color);
+    this.player.paint.emissive.setHex(color);
+    this.player.glowMat?.color.setHex(glowColor);
   }
 
   resize(width: number, height: number): void {

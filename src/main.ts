@@ -12,6 +12,26 @@ import {
   type GameState,
   type TrafficCar,
 } from "./logic";
+import {
+  NITRO_TIERS,
+  PAINTS,
+  buyNitroUpgrade,
+  buyOrEquipPaint,
+  claimMission,
+  commitRun,
+  ensureDailyRollover,
+  formatDateKey,
+  loadProfile,
+  missionViews,
+  nitroTierFor,
+  paintById,
+  readyMissionCount,
+  saveProfile,
+  type MissionDef,
+  type Profile,
+  type RunMetrics,
+  type StorageLike,
+} from "./progression";
 import { GameScene } from "./scene";
 
 type Mode = "menu" | "playing" | "paused" | "gameover";
@@ -56,9 +76,24 @@ const finalTopEl = el<HTMLElement>("final-top");
 const finalNearEl = el<HTMLElement>("final-near");
 const finalBestEl = el<HTMLElement>("final-best");
 const newBestEl = el<HTMLElement>("new-best");
+const gameoverMissionsEl = el<HTMLElement>("gameover-missions");
+
+const garageEl = el<HTMLElement>("garage");
+const garageBtn = el<HTMLButtonElement>("garage-btn");
+const garageGameoverBtn = el<HTMLButtonElement>("garage-gameover-btn");
+const garageCloseBtn = el<HTMLButtonElement>("garage-close");
+const garageCreditsEl = el<HTMLElement>("garage-credits");
+const garageMessageEl = el<HTMLElement>("garage-message");
+const menuCreditsEl = el<HTMLElement>("menu-credits");
+const missionsDateEl = el<HTMLElement>("missions-date");
+const missionsListEl = el<HTMLElement>("missions-list");
+const paintListEl = el<HTMLElement>("paint-list");
+const nitroCardEl = el<HTMLElement>("nitro-card");
+const nitroLevelLabelEl = el<HTMLElement>("nitro-level-label");
 
 const numberFormat = new Intl.NumberFormat("en-US");
 const fmt = (value: number) => numberFormat.format(Math.floor(value));
+const hex = (value: number) => `#${value.toString(16).padStart(6, "0")}`;
 
 const audio = new GameAudio();
 const keys = new Set<Control>();
@@ -70,6 +105,24 @@ let traffic: TrafficCar[] = [];
 let best = loadBest();
 let world: GameScene | null = null;
 let touchMode = window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
+let garageOpen = false;
+let garageReturn: "menu" | "gameover" = "menu";
+let garageMessage = "";
+let garageMessageWarn = false;
+let boostSeconds = 0;
+
+function browserStorage(): StorageLike | null {
+  try {
+    const storage = window.localStorage;
+    storage.getItem("__neon_apex_probe__");
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+const storage = browserStorage();
+let profile: Profile = loadProfile(storage, formatDateKey());
 
 const heroState: GameState = { ...createGame(), status: "ready", speed: 0, lateral: 0, steering: 0, boosting: false };
 
@@ -102,6 +155,205 @@ function applyTouchMode(): void {
   document.body.classList.toggle("touch-mode", touchMode);
 }
 
+function setGarageMessage(message: string, warn = false): void {
+  garageMessage = message;
+  garageMessageWarn = warn;
+  garageMessageEl.textContent = message;
+  garageMessageEl.classList.toggle("warn", warn);
+}
+
+function refreshProfileForToday(): void {
+  const next = ensureDailyRollover(profile, formatDateKey());
+  if (next !== profile) {
+    profile = next;
+    saveProfile(storage, profile);
+  }
+}
+
+function applyEquippedPaint(): void {
+  const paint = paintById(profile.paintId) ?? PAINTS[0];
+  world?.setPlayerPaint(paint.color, paint.glow);
+}
+
+function syncMenuMeta(): void {
+  const ready = readyMissionCount(profile, formatDateKey());
+  menuCreditsEl.textContent = ready > 0 ? `${fmt(profile.credits)} CR · ${ready} ready` : `${fmt(profile.credits)} CR`;
+  menuBestEl.textContent = fmt(best);
+}
+
+function missionAmount(mission: MissionDef, value: number): string {
+  const v = Math.max(0, value);
+  if (mission.unit === "x") return `x${Math.floor(v)}`;
+  if (mission.unit === "s") return `${Math.abs(v - Math.round(v)) < 0.05 ? Math.round(v) : v.toFixed(1)}s`;
+  return fmt(v);
+}
+
+function missionUnit(mission: MissionDef, value: number): string {
+  if (mission.unit === "x" || mission.unit === "s") return missionAmount(mission, value);
+  return `${fmt(Math.max(0, value))} ${mission.unit}`;
+}
+
+function renderGarage(): void {
+  const today = formatDateKey();
+  garageCreditsEl.textContent = fmt(profile.credits);
+  missionsDateEl.textContent = today;
+  garageMessageEl.textContent = garageMessage;
+  garageMessageEl.classList.toggle("warn", garageMessageWarn);
+
+  // Daily missions
+  missionsListEl.innerHTML = "";
+  for (const view of missionViews(profile, today)) {
+    const mission = view.mission;
+    const card = document.createElement("article");
+    card.className = `mission${view.claimed ? " claimed" : view.complete ? " ready" : ""}`;
+
+    const top = document.createElement("div");
+    top.className = "mission-top";
+    const info = document.createElement("div");
+    const title = document.createElement("h4");
+    title.textContent = mission.title;
+    const description = document.createElement("p");
+    description.textContent = mission.description;
+    info.append(title, description);
+    const reward = document.createElement("span");
+    reward.className = "mission-reward";
+    reward.textContent = `+${fmt(mission.reward)} CR`;
+    top.append(info, reward);
+
+    const row = document.createElement("div");
+    row.className = "mission-bar-row";
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("i");
+    fill.style.width = `${Math.min(100, (view.value / mission.goal) * 100).toFixed(1)}%`;
+    bar.append(fill);
+    const progress = document.createElement("span");
+    progress.className = "mission-progress";
+    progress.textContent = `${missionAmount(mission, view.displayValue)} / ${missionUnit(mission, mission.goal)}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    if (view.claimed) {
+      button.className = "mission-btn done";
+      button.disabled = true;
+      button.textContent = "Claimed";
+    } else if (view.complete) {
+      button.className = "mission-btn claim";
+      button.dataset.claim = mission.id;
+      button.textContent = `Claim +${fmt(mission.reward)}`;
+    } else {
+      button.className = "mission-btn locked";
+      button.disabled = true;
+      button.textContent = "In progress";
+    }
+    row.append(bar, progress, button);
+    card.append(top, row);
+    missionsListEl.append(card);
+  }
+
+  // Paint
+  paintListEl.innerHTML = "";
+  for (const paint of PAINTS) {
+    const owned = profile.ownedPaints.includes(paint.id);
+    const equipped = profile.paintId === paint.id;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.paint = paint.id;
+    button.title = paint.blurb;
+    button.className = `paint${equipped ? " equipped" : ""}`;
+    const swatch = document.createElement("span");
+    swatch.className = "paint-swatch";
+    swatch.style.setProperty("--paint", hex(paint.color));
+    swatch.style.setProperty("--glow", hex(paint.glow));
+    const info = document.createElement("span");
+    info.className = "paint-info";
+    const name = document.createElement("span");
+    name.className = "paint-name";
+    name.textContent = paint.name;
+    const meta = document.createElement("span");
+    meta.className = "paint-meta";
+    meta.textContent = equipped ? "Equipped" : owned ? "Owned · equip" : `${fmt(paint.price)} CR · buy`;
+    info.append(name, meta);
+    button.append(swatch, info);
+    paintListEl.append(button);
+  }
+
+  // Nitrous upgrade
+  const tier = nitroTierFor(profile.nitroLevel);
+  const next = NITRO_TIERS[profile.nitroLevel + 1];
+  nitroLevelLabelEl.textContent = `Tier ${tier.level + 1} · ${tier.name}`;
+  nitroCardEl.innerHTML = "";
+
+  const current = document.createElement("div");
+  current.className = "nitro-current";
+  const currentName = document.createElement("strong");
+  currentName.textContent = tier.name;
+  const currentTier = document.createElement("span");
+  currentTier.textContent = `Level ${tier.level + 1} / ${NITRO_TIERS.length}`;
+  current.append(currentName, currentTier);
+
+  const stats = document.createElement("div");
+  stats.className = "nitro-stats";
+  const entries: [string, string][] = [
+    ["Capacity", String(tier.capacity)],
+    ["Burn", `${tier.drain}/s`],
+    ["Recharge", `+${tier.regen}/s`],
+  ];
+  for (const [label, value] of entries) {
+    const cell = document.createElement("div");
+    const labelEl = document.createElement("span");
+    labelEl.textContent = label;
+    const valueEl = document.createElement("strong");
+    valueEl.textContent = value;
+    cell.append(labelEl, valueEl);
+    stats.append(cell);
+  }
+
+  const nextRow = document.createElement("div");
+  nextRow.className = "nitro-next";
+  const nextText = document.createElement("p");
+  if (next) {
+    nextText.textContent = `Next: ${next.name} — +${next.capacity - tier.capacity} capacity, +${(next.regen - tier.regen).toFixed(1)}/s recharge, burn ${next.drain}/s.`;
+    const buy = document.createElement("button");
+    buy.type = "button";
+    buy.dataset.nitro = "buy";
+    buy.className = `nitro-buy${profile.credits < next.price ? " cant" : ""}`;
+    buy.textContent = `Upgrade · ${fmt(next.price)} CR`;
+    nextRow.append(nextText, buy);
+  } else {
+    nextText.textContent = "Top-tier system installed. Nothing left to upgrade.";
+    const maxed = document.createElement("button");
+    maxed.type = "button";
+    maxed.disabled = true;
+    maxed.className = "nitro-buy maxed";
+    maxed.textContent = "Maxed";
+    nextRow.append(nextText, maxed);
+  }
+  nitroCardEl.append(current, stats, nextRow);
+  garageMessageEl.textContent = garageMessage;
+  garageMessageEl.classList.toggle("warn", garageMessageWarn);
+}
+
+function openGarage(from: "menu" | "gameover"): void {
+  refreshProfileForToday();
+  garageReturn = from;
+  garageOpen = true;
+  setGarageMessage("");
+  if (from === "menu") menuEl.classList.add("hidden");
+  else gameoverEl.classList.add("hidden");
+  garageEl.classList.remove("hidden");
+  applyEquippedPaint();
+  renderGarage();
+}
+
+function closeGarage(): void {
+  if (!garageOpen) return;
+  garageOpen = false;
+  garageEl.classList.add("hidden");
+  if (garageReturn === "gameover") gameoverEl.classList.remove("hidden");
+  else menuEl.classList.remove("hidden");
+  syncMenuMeta();
+}
+
 function updateHud(): void {
   scoreEl.textContent = fmt(game.score);
   bestEl.textContent = fmt(best);
@@ -110,7 +362,7 @@ function updateHud(): void {
   nearEl.textContent = `${game.nearMisses} near ${game.nearMisses === 1 ? "miss" : "misses"}`;
   comboEl.textContent = `x${game.combo}`;
   comboEl.classList.toggle("hot", game.combo > 1);
-  nitroFill.style.width = `${Math.max(0, Math.min(100, game.nitro)).toFixed(1)}%`;
+  nitroFill.style.width = `${Math.max(0, Math.min(100, (game.nitro / game.nitroMax) * 100)).toFixed(1)}%`;
   shieldPips.forEach((pip, index) => pip.classList.toggle("on", index < game.shields));
   app.classList.toggle("boosting", mode === "playing" && game.boosting);
 }
@@ -127,13 +379,16 @@ function setMode(next: Mode): void {
 }
 
 function startRun(): void {
+  refreshProfileForToday();
   audio.init();
   audio.start();
-  game = createGame();
+  game = createGame(profile.nitroLevel);
+  boostSeconds = 0;
   traffic = createInitialTraffic(game);
   keys.clear();
   resetTouch();
-  bestEl.textContent = fmt(best);
+  applyEquippedPaint();
+  syncMenuMeta();
   setMode("playing");
   updateHud();
   app.classList.remove("hit-flash");
@@ -142,6 +397,23 @@ function startRun(): void {
 function endRun(): void {
   const previousBest = best;
   best = saveBest(game.score);
+  const today = formatDateKey();
+  const run: RunMetrics = {
+    distance: game.distance,
+    nearMisses: game.nearMisses,
+    boostSeconds,
+    carsPassed: game.carsPassed,
+    score: Math.floor(game.score),
+    topSpeedKmh: game.topSpeedKmh,
+    maxCombo: game.maxCombo,
+  };
+  profile = commitRun(profile, run, today);
+  saveProfile(storage, profile);
+  const ready = readyMissionCount(profile, today);
+  gameoverMissionsEl.textContent =
+    ready > 0
+      ? `${ready} daily mission${ready === 1 ? "" : "s"} ready to claim in the Garage.`
+      : "Daily missions are waiting in the Garage.";
   const isNewBest = Math.floor(game.score) > previousBest;
   finalScoreEl.textContent = fmt(game.score);
   finalDistanceEl.textContent = `${fmt(game.distance)} m`;
@@ -149,8 +421,8 @@ function endRun(): void {
   finalNearEl.textContent = String(game.nearMisses);
   finalBestEl.textContent = fmt(best);
   newBestEl.classList.toggle("hidden", !isNewBest);
-  menuBestEl.textContent = fmt(best);
   bestEl.textContent = fmt(best);
+  syncMenuMeta();
   audio.gameOver();
   setMode("gameover");
 }
@@ -158,9 +430,11 @@ function endRun(): void {
 function toMenu(): void {
   keys.clear();
   resetTouch();
-  game = createGame();
+  refreshProfileForToday();
+  game = createGame(profile.nitroLevel);
   traffic = [];
-  menuBestEl.textContent = fmt(best);
+  applyEquippedPaint();
+  syncMenuMeta();
   setMode("menu");
 }
 
@@ -234,6 +508,11 @@ window.addEventListener("keydown", (event) => {
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(key)) event.preventDefault();
   if (event.repeat) return;
   const lower = key.toLowerCase();
+
+  if (garageOpen) {
+    if (key === "Escape") closeGarage();
+    return;
+  }
 
   if (lower === "m") {
     toggleMute();
@@ -310,16 +589,72 @@ resumeBtn.addEventListener("click", togglePause);
 menuBtn.addEventListener("click", toMenu);
 pauseBtn.addEventListener("click", togglePause);
 muteBtn.addEventListener("click", toggleMute);
+garageBtn.addEventListener("click", () => openGarage("menu"));
+garageGameoverBtn.addEventListener("click", () => openGarage("gameover"));
+garageCloseBtn.addEventListener("click", closeGarage);
+
+missionsListEl.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-claim]");
+  if (!button) return;
+  const before = profile.credits;
+  const result = claimMission(profile, button.dataset.claim ?? "", formatDateKey());
+  if (!result.ok) {
+    setGarageMessage(result.reason ?? "Mission is not ready yet.", true);
+    return;
+  }
+  profile = result.profile;
+  saveProfile(storage, profile);
+  setGarageMessage(`Mission complete — +${fmt(profile.credits - before)} CR added.`);
+  syncMenuMeta();
+  renderGarage();
+});
+
+paintListEl.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-paint]");
+  if (!button) return;
+  const id = button.dataset.paint ?? "";
+  const paint = paintById(id);
+  if (!paint) return;
+  const alreadyOwned = profile.ownedPaints.includes(id);
+  const result = buyOrEquipPaint(profile, id, formatDateKey());
+  if (!result.ok) {
+    setGarageMessage(result.reason ?? "Could not buy that paint.", true);
+    return;
+  }
+  profile = result.profile;
+  saveProfile(storage, profile);
+  applyEquippedPaint();
+  setGarageMessage(alreadyOwned ? `${paint.name} equipped.` : `${paint.name} bought and equipped for ${fmt(paint.price)} CR.`);
+  syncMenuMeta();
+  renderGarage();
+});
+
+nitroCardEl.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-nitro]");
+  if (!button) return;
+  const result = buyNitroUpgrade(profile, formatDateKey());
+  if (!result.ok) {
+    setGarageMessage(result.reason ?? "Could not upgrade nitrous.", true);
+    return;
+  }
+  profile = result.profile;
+  saveProfile(storage, profile);
+  setGarageMessage(`${nitroTierFor(profile.nitroLevel).name} installed — it applies from your next run.`);
+  syncMenuMeta();
+  renderGarage();
+});
 
 // ---------- Boot ----------
 
-menuBestEl.textContent = fmt(best);
+refreshProfileForToday();
+syncMenuMeta();
 bestEl.textContent = fmt(best);
 applyTouchMode();
 
 try {
   world = new GameScene(canvas);
   world.resize(window.innerWidth, window.innerHeight);
+  applyEquippedPaint();
 } catch (error) {
   console.error(error);
   errorText.textContent = "Neon Apex needs a browser with WebGL enabled. Try a recent Chrome, Edge, Firefox or Safari with hardware acceleration on.";
@@ -342,6 +677,7 @@ function frame(now: number): void {
   if (mode === "playing") {
     const input = currentInput();
     const events = stepGame(game, traffic, input, dt);
+    if (game.boosting && game.status === "running") boostSeconds += dt;
     if (events.nearMiss) audio.nearMiss();
     if (events.hit) {
       audio.hit();
