@@ -16,8 +16,8 @@ import {
   type TrafficCar,
 } from "../src/logic.ts";
 
-const cruise: DriveInput = { throttle: true, brake: false, left: false, right: false, boost: false };
-const idle: DriveInput = { throttle: false, brake: false, left: false, right: false, boost: false };
+const cruise: DriveInput = { throttle: true, brake: false, left: false, right: false, boost: false, handbrake: false };
+const idle: DriveInput = { throttle: false, brake: false, left: false, right: false, boost: false, handbrake: false };
 
 function seeded(seed: number): () => number {
   let s = seed >>> 0;
@@ -274,4 +274,97 @@ test("best score persistence only ever moves upward and ignores junk", () => {
   data.set("neon-apex-best", "-50");
   assert.equal(readBestScore(storage), 0);
   assert.equal(readBestScore(null), 0);
+});
+
+test("handbrake + steering at speed builds slip, slides sideways and banks a clean drift", () => {
+  const game = createGame();
+  game.lateral = 0;
+  game.speed = 55;
+  const drift: DriveInput = { ...cruise, right: true, handbrake: true };
+
+  // 0.7 seconds of handbrake + right steering.
+  for (let i = 0; i < 14; i++) stepGame(game, [], drift, 0.05, seeded(21));
+  assert.ok(game.slipAngle > 0.35, `slip angle should build, got ${game.slipAngle}`);
+  assert.ok(game.slipAngle <= 0.58 + 0.001, "slip must stay within the maximum");
+  assert.ok(game.driftPoints > 50, `drifting should earn points, got ${game.driftPoints}`);
+  assert.ok(game.driftTime > 0.4, `drift time should be tracked, got ${game.driftTime}`);
+  assert.equal(game.driftTotal, 0, "nothing is banked until the car straightens up");
+  assert.ok(game.lateral > 4, `the car should slide across the road, got lateral ${game.lateral}`);
+
+  // The same steering without the handbrake does not drift, stays faster and carries less drift.
+  const normal = createGame();
+  normal.lateral = 0;
+  normal.speed = 55;
+  for (let i = 0; i < 14; i++) stepGame(normal, [], { ...cruise, right: true }, 0.05, seeded(21));
+  assert.equal(normal.slipAngle, 0);
+  assert.equal(normal.driftPoints, 0);
+  assert.equal(normal.driftTime, 0);
+  assert.ok(normal.speed > game.speed, "handbrake should scrub speed");
+
+  // Release the handbrake and straighten out: the pot is banked into score, total and best.
+  const potBefore = game.driftPoints;
+  const scoreBefore = game.score;
+  let banked = 0;
+  for (let i = 0; i < 40 && banked === 0; i++) {
+    const events = stepGame(game, [], cruise, 0.05, seeded(21));
+    banked = events.driftBanked;
+  }
+  assert.ok(banked > 0, "a clean straight-line exit should bank the drift pot");
+  assert.ok(Math.abs(banked - Math.floor(potBefore + (game.driftPoints === 0 ? 0 : 0))) <= 60, "banked points should be close to the accumulated pot");
+  assert.equal(game.driftPoints, 0);
+  assert.equal(game.driftTotal, banked);
+  assert.equal(game.bestDrift, banked);
+  assert.equal(game.driftsBanked, 1);
+  assert.ok(Math.abs(game.slipAngle) < 0.06, "slip should be nearly gone when the bank lands");
+  assert.ok(game.score > scoreBefore + banked - 1, "banked points must be added to the score");
+});
+
+test("drifting requires speed and steering input; handbrake alone or at low speed does nothing", () => {
+  const slow = createGame();
+  slow.lateral = 0;
+  slow.speed = 14;
+  for (let i = 0; i < 10; i++) stepGame(slow, [], { ...cruise, right: true, handbrake: true }, 0.05, seeded(2));
+  assert.equal(slow.slipAngle, 0, "low speed should not trigger a drift");
+  assert.equal(slow.driftPoints, 0);
+  assert.equal(slow.driftTime, 0);
+
+  const straight = createGame();
+  straight.lateral = 0;
+  straight.speed = 50;
+  for (let i = 0; i < 10; i++) stepGame(straight, [], { ...cruise, handbrake: true }, 0.05, seeded(2));
+  assert.equal(straight.slipAngle, 0, "handbrake without steering should stay straight");
+  assert.equal(straight.driftPoints, 0);
+  assert.equal(straight.driftTime, 0);
+  assert.ok(straight.speed < 60, "handbrake still scrubs speed");
+});
+
+test("crashing mid-drift loses the unbanked pot and does not set a best drift", () => {
+  const game = createGame();
+  game.lateral = 0;
+  game.speed = 55;
+  const drift: DriveInput = { ...cruise, right: true, handbrake: true };
+  for (let i = 0; i < 10; i++) stepGame(game, [], drift, 0.05, seeded(8));
+  assert.ok(game.driftPoints > 20, "test setup should have a live drift pot");
+  assert.equal(game.driftTotal, 0);
+  assert.equal(game.bestDrift, 0);
+
+  game.invulnerable = 0;
+  const crashCar: TrafficCar = { id: 77, x: game.lateral, z: 1.0, speed: 10, color: 0, kind: "traffic", passed: false, collided: false };
+  const crash = stepGame(game, [crashCar], drift, 0.05, seeded(8));
+  assert.equal(crash.hit, true);
+  assert.ok(crash.driftLost > 0, "the unbanked pot should be reported as lost");
+  assert.equal(game.driftPoints, 0, "crash wipes the unbanked pot");
+  assert.equal(game.driftTotal, 0);
+  assert.equal(game.bestDrift, 0);
+  assert.equal(game.driftsBanked, 0);
+
+  // Straightening out after the crash must not bank anything.
+  let lateBank = 0;
+  for (let i = 0; i < 40; i++) {
+    const events = stepGame(game, [], cruise, 0.05, seeded(8));
+    lateBank += events.driftBanked;
+  }
+  assert.equal(lateBank, 0);
+  assert.equal(game.driftTotal, 0);
+  assert.equal(game.bestDrift, 0);
 });

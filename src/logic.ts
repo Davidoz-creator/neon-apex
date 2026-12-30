@@ -8,6 +8,10 @@ export const CAR_HALF_WIDTH = 1.05;
 export const CAR_HALF_LENGTH = 2.2;
 export const MAX_SHIELDS = 3;
 export const MAX_COMBO = 5;
+export const MAX_SLIP_ANGLE = 0.58;
+export const DRIFT_START_SPEED = 28;
+export const DRIFT_MIN_SPEED = 26;
+export const DRIFT_SCORE_RATE = 9;
 
 export interface GameState {
   status: "ready" | "running" | "gameover";
@@ -16,6 +20,12 @@ export interface GameState {
   speed: number;
   lateral: number;
   steering: number;
+  slipAngle: number;
+  driftPoints: number;
+  driftTotal: number;
+  driftTime: number;
+  driftsBanked: number;
+  bestDrift: number;
   nitro: number;
   nitroMax: number;
   nitroDrain: number;
@@ -52,6 +62,7 @@ export interface DriveInput {
   left: boolean;
   right: boolean;
   boost: boolean;
+  handbrake: boolean;
 }
 
 export interface StepEvents {
@@ -59,6 +70,8 @@ export interface StepEvents {
   hit: boolean;
   wrecked: boolean;
   spawned: boolean;
+  driftBanked: number;
+  driftLost: number;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -73,6 +86,12 @@ export function createGame(nitroLevel = 0): GameState {
     speed: 16,
     lateral: 2,
     steering: 0,
+    slipAngle: 0,
+    driftPoints: 0,
+    driftTotal: 0,
+    driftTime: 0,
+    driftsBanked: 0,
+    bestDrift: 0,
     nitro: Math.round(nitro.capacity * 0.55 * 100) / 100,
     nitroMax: nitro.capacity,
     nitroDrain: nitro.drain,
@@ -159,7 +178,7 @@ export function stepGame(
   rawDt: number,
   rng: () => number = Math.random,
 ): StepEvents {
-  const events: StepEvents = { nearMiss: false, hit: false, wrecked: false, spawned: false };
+  const events: StepEvents = { nearMiss: false, hit: false, wrecked: false, spawned: false, driftBanked: 0, driftLost: 0 };
   if (state.status !== "running") return events;
   const dt = clamp(rawDt, 0, 0.05);
   if (dt === 0) return events;
@@ -172,7 +191,19 @@ export function stepGame(
   const steerTarget = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   state.steering = lerp(state.steering, steerTarget, 1 - Math.exp(-dt * 9));
   const grip = 0.72 + 0.28 * clamp(state.speed / 80, 0, 1);
-  state.lateral += state.steering * 15.5 * grip * dt;
+
+  // Drift: handbrake + steering above the minimum speed swings the tail out. The slip angle builds
+  // while held and decays after release; while sliding it adds lateral travel and earns drift points.
+  const initiating = input.handbrake && state.speed >= DRIFT_START_SPEED && Math.abs(steerTarget) > 0.2;
+  if (initiating) {
+    state.slipAngle = lerp(state.slipAngle, state.steering * MAX_SLIP_ANGLE, 1 - Math.exp(-dt * 6));
+  } else {
+    state.slipAngle = lerp(state.slipAngle, 0, 1 - Math.exp(-dt * 5));
+    if (Math.abs(state.slipAngle) < 0.002) state.slipAngle = 0;
+  }
+  const sliding = Math.abs(state.slipAngle) > 0.14 && state.speed >= DRIFT_MIN_SPEED;
+  const slideBoost = sliding ? state.slipAngle * 8.5 : 0;
+  state.lateral += (state.steering * 15.5 * grip + slideBoost) * dt;
   state.lateral = clamp(state.lateral, -ROAD_HALF_WIDTH + 1.05, ROAD_HALF_WIDTH - 1.05);
 
   // Nitrous: only usable while there is charge; otherwise it trickles back.
@@ -195,9 +226,17 @@ export function stepGame(
     state.speed = Math.max(12, state.speed - 5 * dt);
   }
   if (state.speed > topSpeed) state.speed = Math.max(topSpeed, state.speed - 18 * dt);
+  if (input.handbrake) state.speed = Math.max(8, state.speed - 7.5 * dt);
 
   state.distance += state.speed * dt;
   state.topSpeedKmh = Math.max(state.topSpeedKmh, speedKmh(state.speed));
+
+  // Drift score is held as an unbanked pot while the tyres are sliding.
+  // Crash before banking and the pot is lost; straighten up cleanly and it is paid into the score.
+  if (sliding) {
+    state.driftPoints += state.speed * Math.abs(state.slipAngle) * DRIFT_SCORE_RATE * dt;
+    state.driftTime += dt;
+  }
 
   // Combo multiplier decays back to x1 if no near miss refreshes it.
   if (state.comboTimer > 0) {
@@ -246,6 +285,11 @@ export function stepGame(
         state.invulnerable = 1.25;
         state.speed = Math.max(10, state.speed * 0.34);
         state.score = Math.floor(state.score * 0.72);
+        if (state.driftPoints > 0) {
+          events.driftLost = Math.floor(state.driftPoints);
+          state.driftPoints = 0;
+        }
+        state.slipAngle *= 0.25;
         if (state.shields <= 0) {
           state.shields = 0;
           state.status = "gameover";
@@ -253,6 +297,19 @@ export function stepGame(
         }
         break;
       }
+    }
+  }
+
+  // A clean exit pays out the drift pot once the car has straightened up.
+  if (!input.handbrake && state.driftPoints > 0 && Math.abs(state.slipAngle) < 0.06) {
+    const banked = Math.floor(state.driftPoints);
+    state.driftPoints = 0;
+    if (banked > 0) {
+      state.score += banked;
+      state.driftTotal += banked;
+      state.driftsBanked += 1;
+      state.bestDrift = Math.max(state.bestDrift, banked);
+      events.driftBanked = banked;
     }
   }
 

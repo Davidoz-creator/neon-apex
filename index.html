@@ -17,6 +17,8 @@
       <div class="fx-vignette" aria-hidden="true"></div>
       <div id="fx-hit" class="fx-hit" aria-hidden="true"></div>
 
+      <div id="drift-pop" class="drift-pop" aria-live="polite"></div>
+
       <header id="hud" class="hud hidden">
         <div class="hud-left">
           <div class="brand-mini"><span class="brand-mark">A</span><span>NEON APEX</span></div>
@@ -59,8 +61,8 @@
           <p class="eyebrow">Night city · Endless run</p>
           <h1>Neon <span>Apex</span></h1>
           <p class="lede">
-            Thread the traffic, graze danger to build combo, burn nitrous and chase the horizon. Three shields. No
-            speed limit worth respecting.
+            Thread the traffic, graze danger to build combo, flick the handbrake to bank a drift, burn nitrous and
+            chase the horizon. Three shields. No speed limit worth respecting.
           </p>
           <div class="hero-actions">
             <button id="start-btn" class="btn primary" type="button">Start run <span aria-hidden="true">→</span></button>
@@ -71,6 +73,7 @@
             <div><kbd>W</kbd><kbd>↑</kbd><span>Throttle</span></div>
             <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
             <div><kbd>Space</kbd><span>Nitrous</span></div>
+            <div><kbd>Shift</kbd><span>Handbrake / drift</span></div>
             <div><kbd>S</kbd><kbd>↓</kbd><span>Brake</span></div>
             <div><kbd>P</kbd><span>Pause</span></div>
             <div><kbd>M</kbd><span>Sound on / off</span></div>
@@ -104,6 +107,7 @@
             <div><span class="label">Distance</span><strong id="final-distance">0 m</strong></div>
             <div><span class="label">Top speed</span><strong id="final-top">0 km/h</strong></div>
             <div><span class="label">Near misses</span><strong id="final-near">0</strong></div>
+            <div><span class="label">Best drift</span><strong id="final-drift">0</strong></div>
             <div><span class="label">Best</span><strong id="final-best">0</strong></div>
           </div>
           <p id="gameover-missions" class="mission-hint"></p>
@@ -153,7 +157,10 @@
           <button class="touch-btn" type="button" data-control="left" aria-label="Steer left">◀</button>
           <button class="touch-btn" type="button" data-control="right" aria-label="Steer right">▶</button>
         </div>
-        <button class="touch-btn touch-boost" type="button" data-control="boost" aria-label="Nitrous boost">⚡<span>Nitro</span></button>
+        <div class="touch-actions">
+          <button class="touch-btn touch-drift" type="button" data-control="handbrake" aria-label="Handbrake drift">DRIFT</button>
+          <button class="touch-btn touch-boost" type="button" data-control="boost" aria-label="Nitrous boost">⚡<span>Nitro</span></button>
+        </div>
       </div>
 
       <section id="error" class="overlay overlay-center hidden">

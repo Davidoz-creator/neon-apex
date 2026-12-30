@@ -2,6 +2,7 @@ import "./style.css";
 import { GameAudio } from "./audio";
 import {
   MAX_SHIELDS,
+  MAX_SLIP_ANGLE,
   createGame,
   createInitialTraffic,
   readBestScore,
@@ -35,7 +36,7 @@ import {
 import { GameScene } from "./scene";
 
 type Mode = "menu" | "playing" | "paused" | "gameover";
-type Control = "left" | "right" | "throttle" | "brake" | "boost";
+type Control = "left" | "right" | "throttle" | "brake" | "boost" | "handbrake";
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -77,6 +78,8 @@ const finalNearEl = el<HTMLElement>("final-near");
 const finalBestEl = el<HTMLElement>("final-best");
 const newBestEl = el<HTMLElement>("new-best");
 const gameoverMissionsEl = el<HTMLElement>("gameover-missions");
+const finalDriftEl = el<HTMLElement>("final-drift");
+const driftPopEl = el<HTMLElement>("drift-pop");
 
 const garageEl = el<HTMLElement>("garage");
 const garageBtn = el<HTMLButtonElement>("garage-btn");
@@ -97,7 +100,7 @@ const hex = (value: number) => `#${value.toString(16).padStart(6, "0")}`;
 
 const audio = new GameAudio();
 const keys = new Set<Control>();
-const touch = { left: false, right: false, boost: false };
+const touch = { left: false, right: false, boost: false, handbrake: false };
 
 let mode: Mode = "menu";
 let game: GameState = createGame();
@@ -110,6 +113,7 @@ let garageReturn: "menu" | "gameover" = "menu";
 let garageMessage = "";
 let garageMessageWarn = false;
 let boostSeconds = 0;
+let driftPopTimer: number | undefined;
 
 function browserStorage(): StorageLike | null {
   try {
@@ -365,6 +369,26 @@ function updateHud(): void {
   nitroFill.style.width = `${Math.max(0, Math.min(100, (game.nitro / game.nitroMax) * 100)).toFixed(1)}%`;
   shieldPips.forEach((pip, index) => pip.classList.toggle("on", index < game.shields));
   app.classList.toggle("boosting", mode === "playing" && game.boosting);
+  app.classList.toggle("drifting", mode === "playing" && Math.abs(game.slipAngle) > 0.14 && game.speed > 26);
+
+  if (mode === "playing" && game.driftPoints >= 1) {
+    driftPopEl.textContent = `DRIFT +${fmt(game.driftPoints)}`;
+    driftPopEl.classList.remove("banked", "lost");
+    driftPopEl.classList.add("show");
+  } else if (!driftPopEl.classList.contains("banked") && !driftPopEl.classList.contains("lost")) {
+    driftPopEl.classList.remove("show");
+  }
+}
+
+function showDriftResult(text: string, kind: "banked" | "lost"): void {
+  driftPopEl.textContent = text;
+  driftPopEl.classList.remove("banked", "lost");
+  driftPopEl.classList.add("show", kind);
+  if (driftPopTimer !== undefined) window.clearTimeout(driftPopTimer);
+  driftPopTimer = window.setTimeout(() => {
+    driftPopTimer = undefined;
+    if (mode !== "playing" || game.driftPoints < 1) driftPopEl.classList.remove("show", "banked", "lost");
+  }, 1200);
 }
 
 function setMode(next: Mode): void {
@@ -375,7 +399,7 @@ function setMode(next: Mode): void {
   const showHud = next === "playing" || next === "paused";
   hud.classList.toggle("hidden", !showHud);
   hudBottom.classList.toggle("hidden", !showHud);
-  if (next !== "playing") app.classList.remove("boosting");
+  if (next !== "playing") app.classList.remove("boosting", "drifting");
 }
 
 function startRun(): void {
@@ -389,6 +413,12 @@ function startRun(): void {
   resetTouch();
   applyEquippedPaint();
   syncMenuMeta();
+  driftPopEl.classList.remove("show", "banked", "lost");
+  driftPopEl.textContent = "";
+  if (driftPopTimer !== undefined) {
+    window.clearTimeout(driftPopTimer);
+    driftPopTimer = undefined;
+  }
   setMode("playing");
   updateHud();
   app.classList.remove("hit-flash");
@@ -403,6 +433,8 @@ function endRun(): void {
     nearMisses: game.nearMisses,
     boostSeconds,
     carsPassed: game.carsPassed,
+    driftSeconds: game.driftTime,
+    bestDrift: game.bestDrift,
     score: Math.floor(game.score),
     topSpeedKmh: game.topSpeedKmh,
     maxCombo: game.maxCombo,
@@ -419,6 +451,7 @@ function endRun(): void {
   finalDistanceEl.textContent = `${fmt(game.distance)} m`;
   finalTopEl.textContent = `${game.topSpeedKmh} km/h`;
   finalNearEl.textContent = String(game.nearMisses);
+  finalDriftEl.textContent = fmt(game.bestDrift);
   finalBestEl.textContent = fmt(best);
   newBestEl.classList.toggle("hidden", !isNewBest);
   bestEl.textContent = fmt(best);
@@ -467,6 +500,7 @@ function resetTouch(): void {
   touch.left = false;
   touch.right = false;
   touch.boost = false;
+  touch.handbrake = false;
   document.querySelectorAll<HTMLButtonElement>("[data-control]").forEach((button) => button.classList.remove("pressed"));
 }
 
@@ -486,6 +520,8 @@ function keyToControl(key: string): Control | null {
       return "brake";
     case " ":
       return "boost";
+    case "shift":
+      return "handbrake";
     default:
       return null;
   }
@@ -498,6 +534,7 @@ function currentInput(): DriveInput {
     left: keys.has("left") || touch.left,
     right: keys.has("right") || touch.right,
     boost: keys.has("boost") || touch.boost,
+    handbrake: keys.has("handbrake") || touch.handbrake,
   };
 }
 
@@ -551,7 +588,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.querySelectorAll<HTMLButtonElement>("[data-control]").forEach((button) => {
-  const control = button.dataset.control as "left" | "right" | "boost";
+  const control = button.dataset.control as "left" | "right" | "boost" | "handbrake";
   const set = (pressed: boolean) => {
     touch[control] = pressed;
     button.classList.toggle("pressed", pressed);
@@ -679,12 +716,17 @@ function frame(now: number): void {
     const events = stepGame(game, traffic, input, dt);
     if (game.boosting && game.status === "running") boostSeconds += dt;
     if (events.nearMiss) audio.nearMiss();
+    if (events.driftBanked > 0) {
+      audio.driftBank();
+      showDriftResult(`BANKED +${fmt(events.driftBanked)}`, "banked");
+    }
+    if (events.driftLost > 0) showDriftResult(`DRIFT LOST -${fmt(events.driftLost)}`, "lost");
     if (events.hit) {
       audio.hit();
       world.triggerHit();
       flashHit();
     }
-    world.sync(game, traffic, dt, visualTime, { menu: false, braking: input.brake });
+    world.sync(game, traffic, dt, visualTime, { menu: false, braking: input.brake, handbrake: input.handbrake });
     updateHud();
     if (events.wrecked) endRun();
   } else if (mode === "paused") {
@@ -696,6 +738,8 @@ function frame(now: number): void {
   }
 
   audio.setEngine(mode === "menu" ? 0 : speedKmh(game.speed), mode === "playing" && game.boosting, mode === "playing" || mode === "paused");
+  const slipIntensity = mode === "playing" && game.speed > 26 ? Math.min(1, Math.abs(game.slipAngle) / MAX_SLIP_ANGLE) : 0;
+  audio.setDrift(slipIntensity);
   world.render();
 }
 

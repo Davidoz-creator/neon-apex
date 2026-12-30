@@ -7,6 +7,7 @@ export class GameAudio {
   private engineSub: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private driftGain: GainNode | null = null;
   private muted = false;
 
   init(): void {
@@ -45,6 +46,32 @@ export class GameAudio {
     this.engineSub = sub;
     this.engineGain = gain;
     this.engineFilter = filter;
+
+    // Tyre squeal: looped band-passed noise whose gain follows the slip angle.
+    const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const noiseData = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    noise.loop = true;
+    const band = ctx.createBiquadFilter();
+    band.type = "bandpass";
+    band.frequency.value = 1650;
+    band.Q.value = 1.35;
+    const driftGain = ctx.createGain();
+    driftGain.gain.value = 0;
+    noise.connect(band);
+    band.connect(driftGain);
+    driftGain.connect(this.master);
+    noise.start();
+    this.driftGain = driftGain;
+  }
+
+  /** Call every frame with 0..1 slip intensity; 0 fades the tyre squeal out. */
+  setDrift(intensity: number): void {
+    if (!this.driftGain || !this.ctx) return;
+    const amount = Math.max(0, Math.min(1, intensity));
+    this.driftGain.gain.setTargetAtTime(amount * 0.24, this.ctx.currentTime, 0.04);
   }
 
   setMuted(muted: boolean): void {
@@ -72,6 +99,10 @@ export class GameAudio {
 
   nearMiss(): void {
     this.blip(880, 1320, 0.16, "triangle", 0.22);
+  }
+
+  driftBank(): void {
+    this.blip(520, 1180, 0.28, "triangle", 0.24);
   }
 
   hit(): void {

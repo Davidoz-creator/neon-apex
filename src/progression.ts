@@ -51,12 +51,14 @@ export type MissionMetric =
   | "distance"
   | "boostSeconds"
   | "carsPassed"
+  | "driftSeconds"
   | "bestScore"
   | "bestDistance"
   | "bestTopSpeed"
   | "bestCombo"
   | "bestNearMisses"
-  | "bestBoostSeconds";
+  | "bestBoostSeconds"
+  | "bestDrift";
 
 export type MissionScope = "daily" | "best";
 
@@ -76,12 +78,14 @@ export const MISSIONS: readonly MissionDef[] = [
   { id: "commuter", title: "Night commuter", description: "Drive 1,500 m today.", metric: "distance", scope: "daily", goal: 1500, unit: "m", reward: 100 },
   { id: "bottle", title: "Bottle it up", description: "Burn nitrous for 6 seconds today.", metric: "boostSeconds", scope: "daily", goal: 6, unit: "s", reward: 110 },
   { id: "thread", title: "Thread the needle", description: "Pass 12 cars today.", metric: "carsPassed", scope: "daily", goal: 12, unit: "cars", reward: 100 },
+  { id: "sideways", title: "Sideways", description: "Drift for 4 seconds today.", metric: "driftSeconds", scope: "daily", goal: 4, unit: "s", reward: 120 },
   { id: "chain", title: "Chain reaction", description: "Reach a x4 combo in one run.", metric: "bestCombo", scope: "best", goal: 4, unit: "x", reward: 130 },
   { id: "ton", title: "Ton up", description: "Hit 180 km/h in a single run.", metric: "bestTopSpeed", scope: "best", goal: 180, unit: "km/h", reward: 110 },
   { id: "high", title: "High roller", description: "Score 1,200 in a single run.", metric: "bestScore", scope: "best", goal: 1200, unit: "pts", reward: 140 },
   { id: "long", title: "Long haul", description: "Drive 800 m in a single run.", metric: "bestDistance", scope: "best", goal: 800, unit: "m", reward: 120 },
   { id: "danger", title: "Danger is my co-pilot", description: "Land 6 near misses in one run.", metric: "bestNearMisses", scope: "best", goal: 6, unit: "near misses", reward: 160 },
   { id: "fullsend", title: "Full send", description: "Hold nitrous for 3 seconds in one run.", metric: "bestBoostSeconds", scope: "best", goal: 3, unit: "s", reward: 110 },
+  { id: "driftking", title: "Drift king", description: "Bank 400 drift points in one drift.", metric: "bestDrift", scope: "best", goal: 400, unit: "pts", reward: 160 },
 ];
 
 export interface DailyProgress {
@@ -89,12 +93,14 @@ export interface DailyProgress {
   distance: number;
   boostSeconds: number;
   carsPassed: number;
+  driftSeconds: number;
   bestScore: number;
   bestDistance: number;
   bestTopSpeed: number;
   bestCombo: number;
   bestNearMisses: number;
   bestBoostSeconds: number;
+  bestDrift: number;
 }
 
 export interface DailyState {
@@ -116,6 +122,8 @@ export interface RunMetrics {
   nearMisses: number;
   boostSeconds: number;
   carsPassed: number;
+  driftSeconds: number;
+  bestDrift: number;
   score: number;
   topSpeedKmh: number;
   maxCombo: number;
@@ -150,12 +158,14 @@ export function emptyProgress(): DailyProgress {
     distance: 0,
     boostSeconds: 0,
     carsPassed: 0,
+    driftSeconds: 0,
     bestScore: 0,
     bestDistance: 0,
     bestTopSpeed: 0,
     bestCombo: 0,
     bestNearMisses: 0,
     bestBoostSeconds: 0,
+    bestDrift: 0,
   };
 }
 
@@ -290,6 +300,8 @@ function bestRunValue(metric: MissionMetric, run: RunMetrics): number {
       return run.nearMisses;
     case "bestBoostSeconds":
       return run.boostSeconds;
+    case "bestDrift":
+      return run.bestDrift;
     default:
       return run[metric];
   }
@@ -348,12 +360,14 @@ export function commitRun(profile: Profile, run: RunMetrics, dateKey: string): P
     distance: p.distance + Math.max(0, run.distance),
     boostSeconds: p.boostSeconds + Math.max(0, run.boostSeconds),
     carsPassed: p.carsPassed + Math.max(0, run.carsPassed),
+    driftSeconds: p.driftSeconds + Math.max(0, run.driftSeconds),
     bestScore: Math.max(p.bestScore, run.score),
     bestDistance: Math.max(p.bestDistance, run.distance),
     bestTopSpeed: Math.max(p.bestTopSpeed, run.topSpeedKmh),
     bestCombo: Math.max(p.bestCombo, run.maxCombo),
     bestNearMisses: Math.max(p.bestNearMisses, run.nearMisses),
     bestBoostSeconds: Math.max(p.bestBoostSeconds, run.boostSeconds),
+    bestDrift: Math.max(p.bestDrift, run.bestDrift),
   };
   return { ...current, daily: { ...current.daily, progress } };
 }

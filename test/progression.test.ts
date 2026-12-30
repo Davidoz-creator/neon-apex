@@ -32,7 +32,7 @@ import { CAR_HALF_LENGTH, createGame, stepGame, type DriveInput, type TrafficCar
 
 const DAY = "2026-12-30";
 const NEXT_DAY = "2026-12-31";
-const cruise: DriveInput = { throttle: true, brake: false, left: false, right: false, boost: false };
+const cruise: DriveInput = { throttle: true, brake: false, left: false, right: false, boost: false, handbrake: false };
 
 function mission(id: string): MissionDef {
   const found = MISSIONS.find((m) => m.id === id);
@@ -61,12 +61,14 @@ function withProgress(patch: Partial<DailyProgress>): DailyProgress {
     distance: 0,
     boostSeconds: 0,
     carsPassed: 0,
+    driftSeconds: 0,
     bestScore: 0,
     bestDistance: 0,
     bestTopSpeed: 0,
     bestCombo: 0,
     bestNearMisses: 0,
     bestBoostSeconds: 0,
+    bestDrift: 0,
     ...patch,
   };
 }
@@ -76,6 +78,8 @@ const run = (overrides: Partial<RunMetrics> = {}): RunMetrics => ({
   nearMisses: 0,
   boostSeconds: 0,
   carsPassed: 0,
+  driftSeconds: 0,
+  bestDrift: 0,
   score: 0,
   topSpeedKmh: 0,
   maxCombo: 1,
@@ -167,6 +171,14 @@ test("mission progress combines stored daily totals with a live run and uses max
   assert.equal(missionValue(mission("high"), profile, run({ score: 1300 })), 1300);
   assert.equal(missionValue(mission("high"), profile, run({ score: 100 })), 500, "a bad run must not lower a best");
 
+  // Drift missions: daily drift seconds accumulate, bestDrift is a single-drift maximum.
+  const drifting = profileWith({ daily: { date: DAY, progress: withProgress({ driftSeconds: 2, bestDrift: 300 }), claimed: [] } });
+  assert.equal(missionValue(mission("sideways"), drifting), 2);
+  assert.equal(missionValue(mission("sideways"), drifting, run({ driftSeconds: 2.5 })), 4.5);
+  assert.equal(missionValue(mission("driftking"), drifting), 300);
+  assert.equal(missionValue(mission("driftking"), drifting, run({ bestDrift: 450 })), 450);
+  assert.equal(missionValue(mission("driftking"), drifting, run({ bestDrift: 120 })), 300);
+
   const views = missionViews(profile, DAY, run({ nearMisses: 2 }));
   assert.equal(views.length, 3);
   for (const view of views) {
@@ -176,7 +188,7 @@ test("mission progress combines stored daily totals with a live run and uses max
     assert.equal(view.claimed, false);
   }
   assert.equal(readyMissionCount(profile, DAY), 0);
-  const readyProfile = profileWith({ daily: { date: DAY, progress: withProgress({ nearMisses: 9, distance: 5000, bestScore: 5000, bestCombo: 5, bestDistance: 5000, bestTopSpeed: 300, bestNearMisses: 9, bestBoostSeconds: 9, boostSeconds: 99, carsPassed: 99 }), claimed: [] } });
+  const readyProfile = profileWith({ daily: { date: DAY, progress: withProgress({ nearMisses: 9, distance: 5000, bestScore: 5000, bestCombo: 5, bestDistance: 5000, bestTopSpeed: 300, bestNearMisses: 9, bestBoostSeconds: 9, boostSeconds: 99, carsPassed: 99, driftSeconds: 99, bestDrift: 9999 }), claimed: [] } });
   assert.equal(readyMissionCount(readyProfile, DAY), 3);
 });
 
@@ -190,7 +202,7 @@ test("claimMission pays once, only when complete, and never for unknown missions
   const rich = profileWith({
     daily: {
       date: DAY,
-      progress: withProgress({ nearMisses: 99, distance: 99999, boostSeconds: 99, carsPassed: 99, bestScore: 9999, bestDistance: 9999, bestTopSpeed: 399, bestCombo: 5, bestNearMisses: 99, bestBoostSeconds: 99 }),
+      progress: withProgress({ nearMisses: 99, distance: 99999, boostSeconds: 99, carsPassed: 99, driftSeconds: 99, bestScore: 9999, bestDistance: 9999, bestTopSpeed: 399, bestCombo: 5, bestNearMisses: 99, bestBoostSeconds: 99, bestDrift: 9999 }),
       claimed: [],
     },
   });
@@ -216,7 +228,7 @@ test("claiming a mission from yesterday rolls over first and cannot be claimed a
   const old = profileWith({
     daily: {
       date: DAY,
-      progress: withProgress({ nearMisses: 99, distance: 99999, boostSeconds: 99, carsPassed: 99, bestScore: 9999, bestDistance: 9999, bestTopSpeed: 399, bestCombo: 5, bestNearMisses: 99, bestBoostSeconds: 99 }),
+      progress: withProgress({ nearMisses: 99, distance: 99999, boostSeconds: 99, carsPassed: 99, driftSeconds: 99, bestScore: 9999, bestDistance: 9999, bestTopSpeed: 399, bestCombo: 5, bestNearMisses: 99, bestBoostSeconds: 99, bestDrift: 9999 }),
       claimed: [],
     },
   });
@@ -229,32 +241,36 @@ test("claiming a mission from yesterday rolls over first and cannot be claimed a
 
 test("commitRun adds daily totals and keeps the best value for each single-run metric", () => {
   let profile = defaultProfile(DAY);
-  profile = commitRun(profile, run({ distance: 400, nearMisses: 2, boostSeconds: 1.5, carsPassed: 5, score: 600, topSpeedKmh: 160, maxCombo: 3 }), DAY);
+  profile = commitRun(profile, run({ distance: 400, nearMisses: 2, boostSeconds: 1.5, carsPassed: 5, driftSeconds: 1.2, bestDrift: 220, score: 600, topSpeedKmh: 160, maxCombo: 3 }), DAY);
   assert.deepEqual(profile.daily.progress, {
     nearMisses: 2,
     distance: 400,
     boostSeconds: 1.5,
     carsPassed: 5,
+    driftSeconds: 1.2,
     bestScore: 600,
     bestDistance: 400,
     bestTopSpeed: 160,
     bestCombo: 3,
     bestNearMisses: 2,
     bestBoostSeconds: 1.5,
+    bestDrift: 220,
   });
 
   // Second run: weaker in most bests, stronger in near misses/boost but shorter distance.
-  profile = commitRun(profile, run({ distance: 300, nearMisses: 4, boostSeconds: 3.5, carsPassed: 3, score: 500, topSpeedKmh: 210, maxCombo: 2 }), DAY);
+  profile = commitRun(profile, run({ distance: 300, nearMisses: 4, boostSeconds: 3.5, carsPassed: 3, driftSeconds: 0.8, bestDrift: 320, score: 500, topSpeedKmh: 210, maxCombo: 2 }), DAY);
   assert.equal(profile.daily.progress.distance, 700, "daily distance accumulates");
   assert.equal(profile.daily.progress.nearMisses, 6);
   assert.equal(profile.daily.progress.boostSeconds, 5);
   assert.equal(profile.daily.progress.carsPassed, 8);
+  assert.equal(profile.daily.progress.driftSeconds, 2, "drift seconds accumulate across runs");
   assert.equal(profile.daily.progress.bestScore, 600, "single-run bests never decrease");
   assert.equal(profile.daily.progress.bestDistance, 400);
   assert.equal(profile.daily.progress.bestTopSpeed, 210);
   assert.equal(profile.daily.progress.bestCombo, 3);
   assert.equal(profile.daily.progress.bestNearMisses, 4);
   assert.equal(profile.daily.progress.bestBoostSeconds, 3.5);
+  assert.equal(profile.daily.progress.bestDrift, 320);
 
   // A run committed on a new day starts fresh totals.
   const next = commitRun(profile, run({ distance: 100, nearMisses: 1 }), NEXT_DAY);
@@ -436,7 +452,7 @@ test("carsPassed counts every overtake, near misses raise maxCombo, and crashes 
   assert.ok(cars[0].z < -CAR_HALF_LENGTH);
 
   // Let the combo expire: current combo resets, peak combo stays.
-  const emptyDrive: DriveInput = { throttle: false, brake: false, left: false, right: false, boost: false };
+  const emptyDrive: DriveInput = { throttle: false, brake: false, left: false, right: false, boost: false, handbrake: false };
   for (let i = 0; i < 70; i++) stepGame(game, [], emptyDrive, 0.05);
   assert.equal(game.combo, 1);
   assert.equal(game.maxCombo, 2);

@@ -66,6 +66,17 @@ function neon(color: number, opacity = 1): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, toneMapped: false });
 }
 
+interface SmokeParticle {
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  life: number;
+  maxLife: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  baseScale: number;
+}
+
 interface CarRig {
   group: THREE.Group;
   body: THREE.Mesh;
@@ -209,6 +220,9 @@ export class GameScene {
   private shake = 0;
   private flash = 0;
   private menuInitialized = false;
+  private readonly smoke: SmokeParticle[] = [];
+  private smokeCursor = 0;
+  private smokeAccumulator = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -252,6 +266,75 @@ export class GameScene {
     this.player.group.add(this.flameLight);
 
     this.scene.add(this.trafficGroup);
+    this.buildSmoke();
+  }
+
+  private buildSmoke(): void {
+    const texture = makeGlowTexture("rgba(255,255,255,0.95)", "rgba(200,214,236,0.45)");
+    for (let i = 0; i < 56; i++) {
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        color: 0xc9d7ec,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.visible = false;
+      this.scene.add(sprite);
+      this.smoke.push({ sprite, material, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, baseScale: 1 });
+    }
+  }
+
+  private spawnSmoke(state: GameState): void {
+    const particle = this.smoke[this.smokeCursor % this.smoke.length];
+    this.smokeCursor += 1;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    particle.sprite.position.set(
+      state.lateral + side * 0.86 + (Math.random() - 0.5) * 0.25,
+      0.16 + Math.random() * 0.12,
+      1.85 + Math.random() * 0.45,
+    );
+    particle.vx = (Math.random() - 0.5) * 0.9 - state.slipAngle * 1.8;
+    particle.vy = 0.5 + Math.random() * 0.7;
+    particle.vz = 1.7 + Math.random() * 2.1 + state.speed * 0.015;
+    particle.maxLife = 0.7 + Math.random() * 0.6;
+    particle.life = particle.maxLife;
+    particle.baseScale = 0.55 + Math.random() * 0.4;
+    particle.sprite.scale.setScalar(particle.baseScale);
+    particle.material.rotation = Math.random() * Math.PI * 2;
+    particle.material.opacity = 0.46;
+    particle.sprite.visible = true;
+  }
+
+  private updateSmoke(state: GameState, dt: number, opts: { menu: boolean; handbrake?: boolean }): void {
+    const slip = Math.abs(state.slipAngle);
+    const sliding = !opts.menu && state.status === "running" && state.speed > 26 && slip > 0.14;
+    if (sliding && dt > 0) {
+      const intensity = Math.min(1, slip / 0.5);
+      this.smokeAccumulator += dt * (16 + 46 * intensity) * (opts.handbrake ? 1 : 0.4);
+      while (this.smokeAccumulator >= 1) {
+        this.smokeAccumulator -= 1;
+        this.spawnSmoke(state);
+      }
+    } else {
+      this.smokeAccumulator = 0;
+    }
+    for (const particle of this.smoke) {
+      if (particle.life <= 0) continue;
+      particle.life -= dt;
+      if (particle.life <= 0) {
+        particle.sprite.visible = false;
+        continue;
+      }
+      const age = 1 - particle.life / particle.maxLife;
+      particle.sprite.position.x += particle.vx * dt;
+      particle.sprite.position.y += particle.vy * dt;
+      particle.sprite.position.z += particle.vz * dt;
+      particle.vy *= 1 - dt * 0.8;
+      particle.sprite.scale.setScalar(particle.baseScale + age * 2.15);
+      particle.material.opacity = (1 - age) * 0.42;
+    }
   }
 
   private buildSky(): void {
@@ -492,8 +575,8 @@ export class GameScene {
     this.renderer.setSize(width, height, false);
   }
 
-  /** Advance visuals. `menu` shows the hero shot; `braking` brightens the rear light bar. */
-  sync(state: GameState, traffic: TrafficCar[], dt: number, time: number, opts: { menu: boolean; braking: boolean }): void {
+  /** Advance visuals. `menu` shows the hero shot; brake/handbrake inputs brighten the rear light bar. */
+  sync(state: GameState, traffic: TrafficCar[], dt: number, time: number, opts: { menu: boolean; braking: boolean; handbrake?: boolean }): void {
     const speed = state.status === "running" ? state.speed : 0;
     const speedRatio = Math.min(1, state.speed / 88);
 
@@ -531,19 +614,22 @@ export class GameScene {
       (this.streaks.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // Player pose.
+    // Player pose: yaw and body roll include the slip angle, so a drift visibly points the nose
+    // into the corner while the car travels sideways.
     const bounce = Math.sin(time * 22) * 0.012 * (0.3 + speedRatio);
     this.player.group.position.set(state.lateral, bounce, 0);
-    this.player.group.rotation.z = -state.steering * 0.075 * (0.5 + speedRatio);
-    this.player.group.rotation.y = -state.steering * 0.075;
+    this.player.group.rotation.z = -(state.steering * 0.075 + state.slipAngle * 0.2) * (0.5 + speedRatio);
+    this.player.group.rotation.y = -(state.steering * 0.075 + state.slipAngle * 0.95);
     this.player.flames.visible = state.boosting;
+    this.updateSmoke(state, dt, opts);
     if (state.boosting) {
       const flicker = 0.8 + Math.sin(time * 55) * 0.25;
       this.player.flames.scale.set(1, 1, flicker + Math.random() * 0.25);
     }
     this.flameLight.intensity = state.boosting ? 26 + Math.sin(time * 46) * 6 : 0;
-    this.player.brakeMat.color.setHex(opts.braking ? 0xff5a6e : 0xd11f3c);
-    this.player.brakeMat.color.multiplyScalar(opts.braking ? 2.2 : 1);
+    const rearLightOn = opts.braking || Boolean(opts.handbrake);
+    this.player.brakeMat.color.setHex(rearLightOn ? 0xff5a6e : 0xd11f3c);
+    this.player.brakeMat.color.multiplyScalar(rearLightOn ? 2.2 : 1);
     const blink = state.invulnerable > 0 ? (Math.sin(time * 34) > 0 ? 0.35 : 1) : 1;
     this.player.group.visible = blink > 0.5 || opts.menu;
 

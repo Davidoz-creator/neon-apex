@@ -1267,3 +1267,139 @@ kbd {
     padding: 15px 13px;
   }
 }
+
+/* ---------- Drift feedback ---------- */
+
+.drifting .fx-vignette {
+  box-shadow: inset 0 0 120px rgba(255, 200, 87, 0.15);
+}
+
+.boosting.drifting .fx-vignette {
+  box-shadow: inset 0 0 140px rgba(45, 212, 191, 0.22), inset 0 0 90px rgba(255, 200, 87, 0.14);
+}
+
+.drift-pop {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  bottom: 122px;
+  transform: translate(-50%, 12px) scale(0.94);
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 200, 87, 0.42);
+  border-radius: 999px;
+  background: rgba(10, 16, 30, 0.74);
+  color: #ffe1a1;
+  font-family: var(--font-mono);
+  font-size: clamp(0.8rem, 1.6vw, 1rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-shadow: 0 0 18px rgba(255, 200, 87, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  backdrop-filter: blur(10px);
+}
+
+.drift-pop.show {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+
+.drift-pop.banked {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--amber), #ffe29a);
+  color: #04121a;
+  text-shadow: none;
+  box-shadow: 0 10px 34px rgba(255, 200, 87, 0.35);
+  transform: translate(-50%, 0) scale(1.06);
+}
+
+.drift-pop.lost {
+  border-color: rgba(255, 77, 109, 0.65);
+  background: rgba(120, 20, 40, 0.88);
+  color: #fff;
+  text-shadow: none;
+  transform: translate(-50%, 0) scale(1);
+}
+
+.touch-mode .drift-pop {
+  bottom: 202px;
+}
+
+/* ---------- Drift touch button and result grid tweak ---------- */
+
+.touch-actions {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.touch-drift {
+  width: 68px;
+  height: 58px;
+  padding: 0;
+  border-color: rgba(255, 200, 87, 0.5);
+  border-radius: 20px;
+  background: rgba(40, 28, 12, 0.64);
+  color: #ffe1a1;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.touch-drift.pressed,
+.touch-drift:active {
+  border-color: var(--amber);
+  background: rgba(72, 50, 16, 0.9);
+}
+
+.result-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 760px) {
+  .result-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .drift-pop {
+    bottom: 148px;
+  }
+
+  .touch-mode .drift-pop {
+    bottom: 200px;
+  }
+
+  .touch-btn {
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+    font-size: 1.35rem;
+  }
+
+  .touch-boost {
+    width: 80px;
+    height: 80px;
+  }
+
+  .touch-drift {
+    width: 62px;
+    height: 56px;
+    font-size: 0.58rem;
+  }
+
+  .touch-steer {
+    gap: 9px;
+  }
+
+  .touch-actions {
+    gap: 8px;
+  }
+
+  #touch {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
