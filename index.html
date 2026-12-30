@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#050814" />
+    <meta
+      name="description"
+      content="Neon Apex — an original neon night-city arcade racer. Thread traffic, chain near misses, burn nitrous and chase the horizon."
+    />
+    <title>Neon Apex — Night City Arcade Racer</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="Neon Apex racing game canvas"></canvas>
+      <div class="fx-vignette" aria-hidden="true"></div>
+      <div id="fx-hit" class="fx-hit" aria-hidden="true"></div>
+
+      <header id="hud" class="hud hidden">
+        <div class="hud-left">
+          <div class="brand-mini"><span class="brand-mark">A</span><span>NEON APEX</span></div>
+          <div class="score-box">
+            <span class="label">Score</span>
+            <strong id="hud-score">0</strong>
+            <span id="hud-combo" class="combo">x1</span>
+          </div>
+        </div>
+        <div class="hud-right">
+          <div class="chip"><span class="label">Best</span><strong id="hud-best">0</strong></div>
+          <button id="mute-btn" class="icon-btn" type="button" aria-label="Toggle sound" title="Sound (M)">♪</button>
+          <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause game" title="Pause (P)">❚❚</button>
+        </div>
+      </header>
+
+      <div id="hud-bottom" class="hud-bottom hidden">
+        <div class="speedo">
+          <span id="hud-speed">0</span>
+          <small>km/h</small>
+        </div>
+        <div class="meters">
+          <div class="meter-row">
+            <span class="label">Shields</span>
+            <div id="shields" class="shields" aria-label="Shields remaining"></div>
+          </div>
+          <div class="meter-row">
+            <span class="label">Nitro</span>
+            <div class="bar"><i id="nitro-fill"></i></div>
+          </div>
+          <div class="meter-foot">
+            <span id="hud-distance">0 m</span>
+            <span id="hud-near">0 near misses</span>
+          </div>
+        </div>
+      </div>
+
+      <section id="menu" class="overlay overlay-menu">
+        <div class="hero-card">
+          <p class="eyebrow">Night city · Endless run</p>
+          <h1>Neon <span>Apex</span></h1>
+          <p class="lede">
+            Thread the traffic, graze danger to build combo, burn nitrous and chase the horizon. Three shields. No
+            speed limit worth respecting.
+          </p>
+          <div class="hero-actions">
+            <button id="start-btn" class="btn primary" type="button">Start run <span aria-hidden="true">→</span></button>
+            <div class="best-pill">Best <strong id="menu-best">0</strong></div>
+          </div>
+          <div class="controls-grid" aria-label="Controls">
+            <div><kbd>W</kbd><kbd>↑</kbd><span>Throttle</span></div>
+            <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
+            <div><kbd>Space</kbd><span>Nitrous</span></div>
+            <div><kbd>S</kbd><kbd>↓</kbd><span>Brake</span></div>
+            <div><kbd>P</kbd><span>Pause</span></div>
+            <div><kbd>M</kbd><span>Sound on / off</span></div>
+          </div>
+          <p class="fineprint">Original game · procedural visuals &amp; sound · no copyrighted assets</p>
+        </div>
+      </section>
+
+      <section id="pause" class="overlay overlay-center hidden">
+        <div class="dialog">
+          <p class="eyebrow">Run paused</p>
+          <h2>Catch your breath.</h2>
+          <p class="muted">The city will wait. Your nitrous will not refill while you sit here.</p>
+          <div class="dialog-actions">
+            <button id="resume-btn" class="btn primary" type="button">Resume run</button>
+            <button id="restart-pause-btn" class="btn ghost" type="button">Restart</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="gameover" class="overlay overlay-center hidden">
+        <div class="dialog dialog-result">
+          <p class="eyebrow">Run over</p>
+          <h2>Wrecked in the neon.</h2>
+          <div class="result-main">
+            <span class="label">Final score</span>
+            <strong id="final-score">0</strong>
+            <em id="new-best" class="new-best hidden">New personal best</em>
+          </div>
+          <div class="result-grid">
+            <div><span class="label">Distance</span><strong id="final-distance">0 m</strong></div>
+            <div><span class="label">Top speed</span><strong id="final-top">0 km/h</strong></div>
+            <div><span class="label">Near misses</span><strong id="final-near">0</strong></div>
+            <div><span class="label">Best</span><strong id="final-best">0</strong></div>
+          </div>
+          <div class="dialog-actions">
+            <button id="again-btn" class="btn primary" type="button">Run again</button>
+            <button id="menu-btn" class="btn ghost" type="button">Back to title</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="touch" aria-label="Touch controls">
+        <div class="touch-steer">
+          <button class="touch-btn" type="button" data-control="left" aria-label="Steer left">◀</button>
+          <button class="touch-btn" type="button" data-control="right" aria-label="Steer right">▶</button>
+        </div>
+        <button class="touch-btn touch-boost" type="button" data-control="boost" aria-label="Nitrous boost">⚡<span>Nitro</span></button>
+      </div>
+
+      <section id="error" class="overlay overlay-center hidden">
+        <div class="dialog">
+          <p class="eyebrow">Unable to start</p>
+          <h2>WebGL is required.</h2>
+          <p class="muted" id="error-text">Neon Apex needs a browser with WebGL enabled. Try a recent Chrome, Edge, Firefox or Safari.</p>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
